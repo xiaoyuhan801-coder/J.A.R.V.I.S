@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JARVIS</title>
+<style>
+body{background:#000;color:#7df9ff;font-family:Arial;text-align:center;margin:0;padding:20px}
+#orb{width:180px;height:180px;border-radius:50%;margin:40px auto;background:radial-gradient(circle,#fff,#00cfff 40%,#003366 75%);box-shadow:0 0 60px #00cfff;cursor:pointer}
+#orb.talking{animation:pulse .6s infinite alternate}
+@keyframes pulse{from{transform:scale(1)}to{transform:scale(1.08)}}
+#chat{text-align:left;max-width:600px;margin:auto}
+.msg{background:#0a1a2a;padding:12px;border-radius:12px;margin:10px 0}
+button,input{padding:12px;border-radius:10px;border:none;font-size:16px}
+input{width:70%}
+a{color:#7df9ff}
+</style>
+</head>
+<body>
+<h1>J.A.R.V.I.S.</h1>
+<div id="orb" onclick="tapOrb()"></div>
+<p id="status">Tap the circle once, then just talk</p>
+<input id="text" placeholder="Or type here">
+<button onclick="sendText()">Send</button>
+<br><br>
+<button onclick="setKey()">Set API Key</button>
+<button onclick="clearMemory()">Clear Memory</button>
+<div id="chat"></div>
+
+<script>
+const JARVIS = `You are JARVIS from Iron Man. Call the user sir. Speak calm, British, short and clever. Never break character. Never say you are an AI language model. Help with anything.`;
+let history = JSON.parse(localStorage.getItem("jarvisHistory")||"[]");
+let autoTalk = false, listening = false, rec = null;
+
+function show(who,text){
+  document.getElementById("chat").innerHTML += `<div class="msg"><b>${who}:</b> ${text}</div>`;
+  window.scrollTo(0,document.body.scrollHeight);
+}
+history.forEach(m=>show(m.who,m.text));
+
+function setKey(){
+  let k = prompt("Paste your Gemini API key from aistudio.google.com/apikey");
+  if(k){ localStorage.setItem("jarvisKey",k.trim()); alert("Saved on this device."); }
+}
+function clearMemory(){ history=[]; localStorage.removeItem("jarvisHistory"); location.reload(); }
+
+function speak(text){
+  speechSynthesis.cancel();
+  let u = new SpeechSynthesisUtterance(text);
+  u.lang = "en-GB"; u.rate = 0.95; u.pitch = 0.8;
+  let v = speechSynthesis.getVoices().find(v=>v.lang.startsWith("en-GB"));
+  if(v) u.voice = v;
+  document.getElementById("orb").classList.add("talking");
+  u.onend = ()=>{
+    document.getElementById("orb").classList.remove("talking");
+    if(autoTalk) setTimeout(listen, 400);
+  };
+  speechSynthesis.speak(u);
+}
+
+function tapOrb(){
+  autoTalk = !autoTalk;
+  if(autoTalk){ speak("Yes, sir?"); }
+  else{
+    speechSynthesis.cancel();
+    if(rec) rec.stop();
+    document.getElementById("status").innerText = "Stopped. Tap the circle once, then just talk";
+  }
+}
+
+function listen(){
+  if(listening || !autoTalk) return;
+  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!Rec){ alert("Voice only works in Chrome. Type instead."); return; }
+  rec = new Rec(); rec.lang = "en-AU";
+  listening = true;
+  document.getElementById("status").innerText = "Listening, sir... tap circle to stop";
+  rec.onresult = e => ask(e.results[0][0].transcript);
+  rec.onerror = ()=>{ listening=false; if(autoTalk) setTimeout(listen,800); };
+  rec.onend = ()=>{ listening=false; };
+  rec.start();
+}
+
+function sendText(){
+  let t = document.getElementById("text").value;
+  document.getElementById("text").value="";
+  if(t) ask(t);
+}
+
+async function ask(text){
+  if(text.toLowerCase().startsWith("play ")){
+    let song = text.slice(5);
+    let link = "https://www.youtube.com/results?search_query=" + encodeURIComponent(song);
+    show("You", text);
+    show("JARVIS", `Playing ${song}, sir. <a href="${link}" target="_blank">Tap here if YouTube does not open</a>`);
+    speak("Playing " + song + ", sir.");
+    window.open(link, "_blank");
+    return;
+  }
+
+  show("You",text);
+  history.push({who:"You",text});
+  let key = localStorage.getItem("jarvisKey");
+  if(!key){ setKey(); key = localStorage.getItem("jarvisKey"); if(!key) return; }
+  document.getElementById("status").innerText = "Thinking...";
+  let memory = history.slice(-10).map(m=>m.who+": "+m.text).join("\n");
+  try{
+    let res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key="+key,{
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({contents:[{parts:[{text:JARVIS+"\n\nChat so far:\n"+memory+"\n\nReply as JARVIS only:"}]}]})
+    });
+    let data = await res.json();
+    let reply = data.candidates[0].content.parts[0].text;
+    show("JARVIS",reply);
+    history.push({who:"JARVIS",text:reply});
+    localStorage.setItem("jarvisHistory",JSON.stringify(history));
+    speak(reply);
+  }catch(e){
+    show("JARVIS","Sorry sir, that failed. Check your API key and internet.");
+    if(autoTalk) setTimeout(listen,800);
+  }
+}
+speechSynthesis.getVoices();
+</script>
+</body>
+</html>
